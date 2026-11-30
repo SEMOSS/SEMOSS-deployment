@@ -63,25 +63,26 @@ The sections below walk through the same resources individually for manual / cus
 
 ## Database configuration
 
-If you are using a managed database service, the following databases or schemas need to be created.
+SEMOSS uses eight PostgreSQL databases. In production, put them on four database servers for independent scaling:
 
-Databases/Schemas that need to be created:
+| Server | Databases on it |
+|:---|:---|
+| Core (shared) | `security`, `localmaster`, `scheduler`, `themes`, `prompt_hub` |
+| User tracking | `user_tracking` |
+| Model logs | `model_logs` |
+| Audit logs | `audit_logs` |
 
-- security
-- localmaster
-- scheduler
-- themes
-- user_tracking
-- prompt_hub
+**Create each one as its own database.** On the core server, run `CREATE DATABASE` once for each of the five databases. Don't create one database and add five schemas to it. SEMOSS never queries across these databases, and each one uses the `public` schema of its own database.
 
-It is best to make these separate database instances for independent scaling
+**Put `user_tracking`, `model_logs` and `audit_logs` on their own servers.** These databases will grow with usage and do not prune by default. With separate servers, you can size, scale and set retention for each one without affecting the core databases or each other.
 
-- model_logs
-- audit_logs
+**Consider a separate server for `scheduler` if you schedule heavily.** If your instance runs a lot of scheduled jobs, the `scheduler` database can get busy enough to slow down the other core databases. In that case, give it its own server, the same as the log databases, and point `CUSTOM_SCHEDULER_CONNECTION_URL` at that host.
 
-The names used for the schemas/databases can be changed to fit the project's naming standards.
+For dev or smoke tests, one server holding all eight databases is fine. The [example configurations](#example-configurations) work this way.
 
-If you are using a PostgreSQL database, you can use [psql](https://www.postgresql.org/docs/current/app-psql.html) to create the databases or schemas.
+You can rename the databases to fit your naming standards. If you do, update `CUSTOM_<db>_DATABASE` and the database name in `CUSTOM_<db>_CONNECTION_URL` to match. Each `CONNECTION_URL` must also use the host of the server that database is on (see [Using managed / SaaS dependencies](#using-managed--saas-dependencies)).
+
+If you are using a PostgreSQL database, you can use [psql](https://www.postgresql.org/docs/current/app-psql.html) to create the databases.
 <details>
   <summary>psql installation:</summary>
 
@@ -102,13 +103,17 @@ sudo dnf install postgresql -y
 
 > **Note:** An AWS RDS is used in the following commands, please check your cloud provider for instructions on how to connect to the database.
 
-1.- Connect to database.
+1.- Connect to the core server.
 ```
-psql -h mydb.xxxxxxx.us-east-1.rds.amazonaws.com -p 5432 -U myuser -d postgres
+psql -h semoss-core.xxxxxxx.us-east-1.rds.amazonaws.com -p 5432 -U myuser -d postgres
 ```
-2.- Once connected, run the following commands inside the prompt.
+2.- Once connected, create the five core databases.
 ```
-CREATE DATABASE <DATABASE_NAME>;
+CREATE DATABASE security;
+CREATE DATABASE localmaster;
+CREATE DATABASE scheduler;
+CREATE DATABASE themes;
+CREATE DATABASE prompt_hub;
 ```
 3.- To confirm the databases have been created:
 ```
@@ -118,6 +123,15 @@ CREATE DATABASE <DATABASE_NAME>;
 ```
 \q
 ```
+5.- Repeat steps 1–4 for each log server, creating only that server's database. For example, connect to the model logs server:
+```
+psql -h semoss-model-logs.xxxxxxx.us-east-1.rds.amazonaws.com -p 5432 -U myuser -d postgres
+```
+and run:
+```
+CREATE DATABASE model_logs;
+```
+Do the same for `user_tracking` and `audit_logs` on their servers. If you gave `scheduler` its own server, create it there instead of on the core server.
 
 </details>
 
@@ -247,7 +261,7 @@ When the database and object storage are managed services (e.g. AWS RDS + S3, Cl
 | `CUSTOM_<db>_PASSWORD` | `mypassword` | The managed DB password |
 | `CUSTOM_<db>_DATABASE` / `_SCHEMA` | `security` / `public` | The database and schema names you provisioned |
 
-> `model_logs` and `audit_logs` are high-write; if you want to scale them independently, put them on their own managed instance by giving those two a different host in their `CONNECTION_URL`.
+> The five core databases share one host. `user_tracking`, `model_logs` and `audit_logs` each have their own instance, so each of their `CONNECTION_URL`s uses that instance's host. The same applies to `scheduler` if you gave it its own instance. See [Database configuration](#database-configuration).
 
 **Object storage (managed buckets).** Set `SEMOSS_STORAGE_PROVIDER` and the matching keys; access/secret keys go in the `Secret`. Omit `S3_ENDPOINT` (that key is only for pointing S3-mode at MinIO):
 
