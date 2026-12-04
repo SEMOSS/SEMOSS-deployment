@@ -429,6 +429,47 @@ semoss-ingress   <none>   demo.semoss.org   ID.elb.REGION.amazonaws.com   80    
 
 The address value will be used to replace the INGRESS_DNS placeholder mentioned in the **REDIRECT** key value.
 
+## Gateway API (Envoy Gateway)
+
+Ingress-NGINX was retired upstream in March 2026 and no longer gets security fixes, so a new SEMOSS deployment should not use it. SEMOSS supports two ways to expose the application through a cloud load balancer. Pick **one** per deployment:
+
+| | Ingress | Gateway API |
+|:--|:--|:--|
+| Kubernetes API | `Ingress` (`networking.k8s.io`) | `Gateway` + `HTTPRoute` (`gateway.networking.k8s.io`) |
+| Controller | An Ingress controller (Traefik) | [Envoy Gateway](https://gateway.envoyproxy.io/) |
+| SEMOSS manifests | [`semoss-ingress.yml`](./semoss-ingress.yml) | [`envoy-gateway/`](./envoy-gateway/) |
+| Where behavior is set | Annotations on the `Ingress` | Typed policy resources (`ClientTrafficPolicy`, `BackendTrafficPolicy`, ...) |
+
+[Gateway API](https://gateway-api.sigs.k8s.io/) is the Kubernetes successor to `Ingress`. It separates the platform-owned pieces (`GatewayClass`, `Gateway`: the load balancer, listeners and certificates) from the application-owned pieces (`HTTPRoute`: which paths go to which service), and it replaces controller-specific annotations with typed, validated policy resources. Envoy Gateway is the Gateway API implementation these manifests target.
+
+### What SEMOSS needs from the edge
+
+| SEMOSS requirement | Envoy Gateway resource |
+|:--|:--|
+| TLS termination | `Gateway` HTTPS listener with a TLS `Secret` |
+| HTTP to HTTPS redirect | `HTTPRoute` with a `RequestRedirect` filter on the HTTP listener |
+| Large uploads (500 MB) | `ClientTrafficPolicy` `connection.bufferLimit` |
+| HSTS | `ClientTrafficPolicy` `headers.lateResponseHeaders` |
+| Idle timeouts | `ClientTrafficPolicy` `timeout.http.idleTimeout` and `BackendTrafficPolicy` `timeout.http.connectionIdleTimeout` |
+| Sticky sessions across SEMOSS pods | `BackendTrafficPolicy` `loadBalancer` `ConsistentHash` on a cookie |
+| `/` redirects to `/SemossWeb` | `HTTPRoute` with a `RequestRedirect` filter |
+| Several SEMOSS instances behind one load balancer (`/<path>`) | `HTTPRoute` plus an `HTTPRouteFilter` URL rewrite |
+| Cookie path rewrite for path-based routing | `EnvoyExtensionPolicy` (Lua) |
+
+> **Note:** Envoy applies a default request timeout of 15 seconds per route. SEMOSS has long-running requests (for example streaming model responses), so set `timeout.http.requestTimeout` on the `BackendTrafficPolicy` (or `timeouts.request` on the `HTTPRoute` rule) to a value that fits your workload. The examples only set idle timeouts.
+
+### Deploying with Envoy Gateway
+
+The complete steps, manifests and troubleshooting live in [`envoy-gateway/README.md`](./envoy-gateway/README.md). In short:
+
+1. Install the Gateway API CRDs and the Envoy Gateway CRDs.
+2. Install the Envoy Gateway controller with Helm.
+3. Apply `envoy-gateway/infrastructure/` once per cluster: the `GatewayClass`, a `Gateway` (HTTP only or HTTP + HTTPS), and the client policies. Add your cloud provider's load balancer annotations to the `Gateway` `spec.infrastructure.annotations`.
+4. Copy the matching routing example from `envoy-gateway/examples/` (`http` or `https`, `root-path-routing` or `path-based-routing`), set your host name and namespace, and apply it.
+5. Get the load balancer address from the `Gateway` and point your DNS at it (this is the value for the `INGRESS_DNS` placeholder mentioned in the **REDIRECT** key value).
+
+> **Note:** Do not attach an `Ingress` and an `HTTPRoute` to the same host. Use one routing option per deployment.
+
 ## Optional services
 
 [`optional-services/`](./optional-services/) holds add-on services that are **not** part of the base deploy and are left out of [`kustomization.yaml`](./kustomization.yaml). [`semoss-maintained/`](./optional-services/semoss-maintained/) holds the services whose images SEMOSS builds and publishes, one folder per service, and [`third-party/`](./optional-services/third-party/) holds services that run another project's published image. Apply the ones you need on their own (`kubectl apply -f <folder>/`), then point SEMOSS at them through [`semoss-config-and-secrets.yml`](./semoss-config-and-secrets.yml).

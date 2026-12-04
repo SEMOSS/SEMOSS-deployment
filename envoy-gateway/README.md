@@ -2,7 +2,12 @@
 
 ## Overview
 
-This repository provides a template for exposing the SEMOSS service using Envoy Gateway on Kubernetes.
+This folder provides a template for exposing the SEMOSS service using [Envoy Gateway](https://gateway.envoyproxy.io/) and the Kubernetes [Gateway API](https://gateway-api.sigs.k8s.io/) on a new deployment. It is the Gateway API alternative to the Ingress route in [`semoss-ingress.yml`](../semoss-ingress.yml); use one or the other for a given SEMOSS deployment. Ingress-NGINX was retired upstream in March 2026, so neither option uses it.
+
+Gateway API splits the work between two roles:
+
+- **Platform** owns the `GatewayClass`, the `Gateway` (load balancer, listeners, TLS certificate) and the policies that apply to every route. These live in [`infrastructure/`](./infrastructure/) and are deployed once per cluster.
+- **Application** owns the `HTTPRoute` and per-route policies for a SEMOSS instance. These live in [`examples/`](./examples/); copy and customize them.
 
 **Key Benefits:**
 
@@ -41,11 +46,11 @@ graph TB
 infrastructure/                 # Shared cluster-level resources
 ├── 01-gateway-class            # Defines the gateway class
 ├── 02-gateway-http-listener    # Creates a LoadBalancer with HTTP Global listener
-├── 02-gateway-https-listener   # Creates a LoadBalancer with HTTPS Global listeners and redirect
+├── 02-gateway-https-listener   # Creates a LoadBalancer with HTTP + HTTPS listeners and a redirect
 │   ├── 01-gateway              # LoadBalancer
-│   └── 02-httproutes           # HTTPS redirect
-├── 04-clienttrafficpolicies    # Client-side policies (e.g. Request Body Size Limits, HSTS and IddleTimeOut)
-└── 05-envoyextensionpolicies   # Cookie Path Rewrite
+│   └── 02-httproutes           # HTTP to HTTPS redirect
+├── 03-clienttrafficpolicies    # Client-side policies (e.g. Request Body Size Limits, HSTS and IdleTimeOut)
+└── 04-envoyextensionpolicies   # Cookie Path Rewrite
 
 examples/                       # Application routing templates (copy & customize)
 ├── http                        # Single app at root path (/) exposed using an HTTP LoadBalancer
@@ -68,8 +73,15 @@ examples/                       # Application routing templates (copy & customiz
 ## How to use
 
 - Deploy infrastructure/ and choose if you need to have an HTTP or HTTPS listener (Can be a single deployment per cluster)
-- Copy either root-path-routing/ or path-based-routing/ from examples/
-- Customize the copied resources for your SEMOSS environment.
+- Copy the matching example from examples/: `http` or `https` (the listener you chose), then `root-path-routing/` or `path-based-routing/`
+- Customize the copied resources for your SEMOSS deployment.
+
+## Before you start
+
+- A Kubernetes cluster with a cloud load balancer integration (for example the AWS Load Balancer Controller, or the cloud provider's built-in one)
+- `kubectl` and Helm 3
+- The `semoss` namespace (see [`namespace.yml`](../namespace.yml)) and the SEMOSS `Service` (`semoss-service`, port 8080) from the main [deployment guide](../README.md)
+- For the HTTPS listener: a `kubernetes.io/tls` Secret named `semoss-tls-cert` in the same namespace as the `Gateway` (or change `certificateRefs` in the Gateway manifest)
 
 ## Prerequisites
 
@@ -158,46 +170,67 @@ After installation, the following Envoy Gateway components are deployed to the e
 
 ## Deploy Infrastructure Resources
 
+Deploy in order. Choose **one** Gateway: HTTP only, or HTTP + HTTPS.
+
 ```Bash
-# Deploy in order
 kubectl apply -f infrastructure/01-gateway-class/
-kubectl apply -f infrastructure/02-gateway/
-kubectl apply -f infrastructure/03-httproutes/
-kubectl apply -f infrastructure/04-clienttrafficpolicies/
-kubectl apply -f infrastructure/05-envoyextensionpolicies/
+
+# Option 1: HTTP listener only
+kubectl apply -f infrastructure/02-gateway-http-listener/
+
+# Option 2: HTTP + HTTPS listeners with the HTTP to HTTPS redirect
+kubectl apply -f infrastructure/02-gateway-https-listener/01-gateway/
+kubectl apply -f infrastructure/02-gateway-https-listener/02-httproutes/
+
+# Policies for the Gateway (both options)
+kubectl apply -f infrastructure/03-clienttrafficpolicies/
+kubectl apply -f infrastructure/04-envoyextensionpolicies/
 ```
 
-Wait for Gateway to get an external IP:
+The Gateway is named `semoss-envoy-gateway` in the `semoss` namespace. Add your cloud provider's load balancer annotations (internal or external, security groups, ...) under `spec.infrastructure.annotations` in the Gateway manifest. Wait for the Gateway to get an external address:
 
 ```Bash
-kubectl get gateway -n <namespace> -w
+kubectl get gateway semoss-envoy-gateway -n semoss -w
 ```
+
+Point your DNS record at that address. This is also the value for the `INGRESS_DNS` placeholder mentioned in the **REDIRECT** key value of the [main guide](../README.md).
 
 **Deploy Your Application Routes**
 Choose the appropriate pattern:
-For single application at root path:
+For a single application at the root path (use `examples/http` instead of `examples/https` if you deployed the HTTP-only Gateway):
 
 ```Bash
-cp -r examples/root-path-routing/ SEMOSS-envoy/
-# Edit files in SEMOSS-envoy-routes/ to match environment
-kubectl apply -f SEMOSS-envoy/
+cp -r examples/https/root-path-routing/ SEMOSS-envoy/
+# Edit the files in SEMOSS-envoy/ to match your deployment
+kubectl apply -f SEMOSS-envoy/01-httproutes/
+kubectl apply -f SEMOSS-envoy/02-backendtrafficpolicies/
 ```
 
 For multiple applications with path-based routing:
 
 ```Bash
-cp -r examples/path-based-routing/ SEMOSS-envoy/
-# Edit files in SEMOSS-envoy/ to match your environment
-kubectl apply -f SEMOSS-envoy/
+cp -r examples/https/path-based-routing/ SEMOSS-envoy/
+# Edit the files in SEMOSS-envoy/ to match your deployment (replace <path>)
+kubectl apply -f SEMOSS-envoy/01-httproutes/
+kubectl apply -f SEMOSS-envoy/02-backendtrafficpolicies/
+```
+
+Verify that the routes and policies were accepted:
+
+```Bash
+kubectl get httproute,backendtrafficpolicy,clienttrafficpolicy -n semoss
+kubectl get httproute -n semoss -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.parents[0].conditions[?(@.type=="Accepted")].status}{"\n"}{end}'
 ```
 
 ### Key Configuration Points
 
 When customizing the examples for your environment:
 
-- HTTPRoute - Update spec.parentRefs to reference your Gateway, set your path matching rules
-- BackendTrafficPolicy - Update spec.targetRefs to reference your HTTPRoute
-- Namespace - All resources should be in your environment's namespace
+- HTTPRoute - Update spec.parentRefs to reference your Gateway, set your path matching rules and your `hostnames`
+- HTTPRoute backendRefs - The SEMOSS `Service` must be in the HTTPRoute's namespace; a different namespace needs a `ReferenceGrant`. Remove any `namespace:` value that does not match where `semoss-service` runs
+- BackendTrafficPolicy - Update spec.targetRef to reference your HTTPRoute. Only one BackendTrafficPolicy can target an HTTPRoute
+- Timeouts - Envoy's default request timeout is 15 seconds per route. For long-running requests (for example streaming responses) set `timeout.http.requestTimeout` in the BackendTrafficPolicy, or `timeouts.request` on the HTTPRoute rule
+- Namespace - All resources should be in your SEMOSS namespace
 
 ### Troubleshooting
 
