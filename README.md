@@ -465,7 +465,7 @@ The complete steps, manifests and troubleshooting live in [`envoy-gateway/README
 1. Install the Gateway API CRDs and the Envoy Gateway CRDs.
 2. Install the Envoy Gateway controller with Helm.
 3. Apply `envoy-gateway/infrastructure/` once per cluster: the `GatewayClass`, a `Gateway` (HTTP only or HTTP + HTTPS), and the client policies. Add your cloud provider's load balancer annotations to the `Gateway` `spec.infrastructure.annotations`.
-4. Copy the matching routing example from `envoy-gateway/examples/` (`http` or `https`, `root-path-routing` or `path-based-routing`), set your host name and namespace, and apply it.
+4. Copy the matching routing example from `envoy-gateway/examples/` (`http` or `https`, `root-path-routing` for one instance on the host or `path-based-routing` for several instances under `/<path>`), set your host name and namespace, and apply it. See [Routing patterns](./envoy-gateway/README.md#routing-patterns).
 5. Get the load balancer address from the `Gateway` and point your DNS at it (this is the value for the `INGRESS_DNS` placeholder mentioned in the **REDIRECT** key value).
 
 > **Note:** Do not attach an `Ingress` and an `HTTPRoute` to the same host. Use one routing option per deployment.
