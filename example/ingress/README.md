@@ -103,8 +103,8 @@ Open **https://your-host/** — `force-ssl-redirect` upgrades HTTP to HTTPS and
 
 ## Notes
 
-- The manifests set `proxy-body-size: 500m` to match SEMOSS's file upload limits
-  (`FILE_UPLOAD_LIMIT` / `FILE_TRANSFER_LIMIT`). Lower it if your controller caps
+- The manifests set `proxy-body-size: 500m` to match SEMOSS's file upload limit
+  (`FILE_TRANSFER_LIMIT`). Lower it if your controller caps
   request sizes.
 - `affinity: cookie` (sticky sessions) matters when you scale SEMOSS to more than
   one replica behind the ingress.
