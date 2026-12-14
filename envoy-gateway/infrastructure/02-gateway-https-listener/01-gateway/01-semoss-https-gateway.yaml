@@ -40,8 +40,8 @@ spec:
     port: 80
     allowedRoutes:
       namespaces:
-        from: SAME  # HTTPRoute is created in the "SAME" namespace as Gateway
-                    # Setting to "ALL" allows HTTPRoutes created in a different namespace 
+        from: Same  # HTTPRoute is created in the same namespace as the Gateway
+                    # Setting to "All" allows HTTPRoutes created in a different namespace 
                     # to attach THIS Gateway 
   # HTTPS listener
   - name: https
