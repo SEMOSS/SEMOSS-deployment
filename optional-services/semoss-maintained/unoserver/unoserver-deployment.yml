@@ -37,20 +37,37 @@ spec:
           imagePullPolicy: Always
           ports:
             - containerPort: 8080
-          # LibreOffice takes ~30-60s to come up before /health answers, hence the
-          # long initial delay on both probes.
+          env:
+            # Longest one conversion may run, in seconds (10 minutes). Keep it
+            # at least as long as UNOSERVER_TIMEOUT_SECONDS in SEMOSS (default
+            # 600), the time SEMOSS waits for a conversion.
+            - name: CONVERSION_TIMEOUT_SECONDS
+              value: '600'
+          # LibreOffice takes a while to come up before /health answers. The
+          # startup probe gives it up to 2 minutes; liveness and readiness
+          # checks start once it passes.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 24
+            timeoutSeconds: 5
+          # The container starts LibreOffice again by itself after a conversion
+          # runs past CONVERSION_TIMEOUT_SECONDS. Liveness allows the same 2
+          # minutes as startup for that; readiness below takes the pod out of
+          # the Service in the meantime.
           livenessProbe:
             httpGet:
               path: /health
               port: 8080
-            initialDelaySeconds: 60
             periodSeconds: 10
+            failureThreshold: 12
             timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /health
               port: 8080
-            initialDelaySeconds: 60
             periodSeconds: 10
             successThreshold: 2
             timeoutSeconds: 10
@@ -62,9 +79,10 @@ spec:
               cpu: '250m'
               memory: 512Mi
           securityContext:
+            allowPrivilegeEscalation: false
             capabilities:
               drop:
-                - NET_RAW
+                - ALL
           volumeMounts:
             # LibreOffice needs real shared memory; the default 64Mi /dev/shm
             # causes intermittent conversion crashes.
@@ -81,8 +99,14 @@ spec:
             sizeLimit: 256Mi
         - name: home
           emptyDir: {}
+      # Nothing in the pod calls the Kubernetes API, so no service account token
+      # is mounted.
+      automountServiceAccountToken: false
+      # The image runs as its non-root `unoserver` user, uid 1001 in group 0
+      # like semoss-deployment.yml; runAsNonRoot makes Kubernetes check it.
       securityContext:
         fsGroup: 0
+        runAsNonRoot: true
         runAsUser: 1001
         seccompProfile:
           type: RuntimeDefault

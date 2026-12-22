@@ -50,12 +50,19 @@ spec:
             # out of the Service until a build finishes.
             - name: MAX_CONCURRENT_BUILDS
               value: '3'
-            # Per-build memory cap (ulimit -v + NODE_OPTIONS). Keep
-            # MAX_CONCURRENT_BUILDS x this roughly within the memory limit below.
+            # Heap cap for each Node process in a build (NODE_OPTIONS
+            # --max-old-space-size). It does not cap a whole build, which runs
+            # several Node processes; the memory limit below covers that.
             - name: BUILD_MEMORY_LIMIT_MB
               value: '1024'
             - name: BUILD_TIMEOUT_MS
               value: '300000'
+            # When the pod's memory use reaches this share of the memory limit
+            # below, the service stops the build using the most memory and
+            # reports that in the build's error. The pod and its other builds
+            # keep running.
+            - name: MEMORY_GUARD_PERCENT
+              value: '90'
             - name: MAX_UPLOAD_MB
               value: '100'
           livenessProbe:
@@ -76,24 +83,33 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 1
+          # The limit fits MAX_CONCURRENT_BUILDS (3) builds of apps the size of
+          # the SEMOSS React template, or one large app alongside smaller ones.
+          # Raise it, or lower MAX_CONCURRENT_BUILDS, for pods that build
+          # several large apps at once.
           resources:
             limits:
               cpu: '2'
-              memory: 1792Mi
+              memory: 4Gi
             requests:
               cpu: '500m'
-              memory: 768Mi
+              memory: 1Gi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop:
-                - NET_RAW
+                - ALL
           volumeMounts:
             # Extracted sources, node_modules, and build output.
             - name: tmp-builds
               mountPath: /tmp/builds
+            # Uploaded zips, until they are extracted.
             - name: tmp-uploads
               mountPath: /tmp/uploads
+      # Both volumes are on the node's disk, so they do not count toward the
+      # memory limit. Each build keeps its sources, node_modules, pnpm store,
+      # caches and home folder in its own folder under /tmp/builds and deletes
+      # it when the build ends.
       volumes:
         - name: tmp-builds
           emptyDir:
@@ -101,8 +117,18 @@ spec:
         - name: tmp-uploads
           emptyDir:
             sizeLimit: 1Gi
-      # The image already runs as its non-root `builder` user (whose HOME pnpm
-      # uses for its cache), so runAsUser is intentionally not overridden here.
+      # When the pod is stopped, the service takes no new builds and finishes
+      # the ones it is running, so the pod gets as long as one build may take
+      # (BUILD_TIMEOUT_MS) before Kubernetes ends it.
+      terminationGracePeriodSeconds: 330
+      # Builds run the uploaded project's install scripts, and nothing in the
+      # pod calls the Kubernetes API, so no service account token is mounted.
+      automountServiceAccountToken: false
+      # The image runs as its non-root `builder` user, uid 1001 in group 0
+      # like semoss-deployment.yml; runAsNonRoot makes Kubernetes check it.
       securityContext:
+        fsGroup: 0
+        runAsNonRoot: true
+        runAsUser: 1001
         seccompProfile:
           type: RuntimeDefault

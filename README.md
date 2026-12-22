@@ -470,7 +470,7 @@ Then uncomment `NODE_SERVER_ENDPOINT` in `semoss-config-and-secrets.yml`, re-app
 
 > **`localhost:3000` vs. the Service URL:** `http://localhost:3000` is the value for local development, and it also works if you run the builder as a sidecar container in the SEMOSS pod. When the builder runs as its own `Deployment` (as here), SEMOSS has to use the Service DNS name above, because `localhost` inside the SEMOSS pod doesn't reach it.
 
-Each builder pod runs up to `MAX_CONCURRENT_BUILDS` (3) builds at a time. When a pod is full, its `/ready` probe fails and the pod drops out of the Service until a build finishes. Builds run `pnpm install`, so the pods need egress to the npm registry, or a pnpm registry mirror in air-gapped clusters. To autoscale, see the HPA in the upstream [`k8s-manifests.yaml`](https://github.com/SEMOSS/smss-node-builder/blob/main/k8s-manifests.yaml).
+Each builder pod runs up to `MAX_CONCURRENT_BUILDS` (3) builds at a time. When a pod is full, its `/ready` probe fails and the pod drops out of the Service until a build finishes. Builds run `pnpm install`, so the pods need egress to the npm registry, or a pnpm registry mirror in air-gapped clusters. When the builds in a pod together reach `MEMORY_GUARD_PERCENT` (90) of the pod's memory limit, the service stops the build using the most memory and reports that in the build's error, so the pod and its other builds keep running. To autoscale, point a `HorizontalPodAutoscaler` at `node-builder-deployment`.
 
 ### SearXNG (web search)
 
