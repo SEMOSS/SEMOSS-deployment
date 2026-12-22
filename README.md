@@ -216,6 +216,7 @@ Key groups to review:
 | Object storage | `SEMOSS_STORAGE_PROVIDER` (`S3`, `MINIO`, `AZURE`, `GCP`, or `LOCAL_FILE_SYSTEM`) plus the matching keys; access/secret keys live in the `Secret` |
 | Clustering | Enable exactly one of the ZooKeeper or Redis blocks |
 | Secret store | Off by default (`SECRET_STORE_ENABLED: "false"`). See [Managing secrets](#managing-secrets) |
+| Admin only actions | The `ADMIN_ONLY_*` flags, all `"false"` by default. Set a flag to `"true"` to let only admins do that action on that kind of item, such as `ADMIN_ONLY_MODEL_ADD` for adding models |
 
 ### Managing secrets
 
